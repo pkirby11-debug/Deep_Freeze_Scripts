@@ -1,98 +1,92 @@
-﻿<#
+﻿#Requires -RunAsAdministrator
+<#
 .SYNOPSIS
-    Uninstalls Phone Link, Cross-Device Experience, Xbox components, and Windows Terminal for all current and future users.
+    Removes Phone Link, Cross-Device Experience, Xbox components and Windows Terminal
+    for all current users and for any new user profiles.
+
+.DESCRIPTION
+    For each target the script removes the installed package for every user AND the
+    provisioned package, so the app does not come back for new profiles.
+    Packages Windows marks as NonRemovable (e.g. Xbox Game Callable UI) are skipped
+    instead of throwing an error on every run.
+
+    Runs unattended: no "press any key" prompts.
+    Exit codes: 0 = success, 1 = one or more removals failed.
+    Log: %ProgramData%\DeepFreezeScripts\Logs\DisableWindowsApps.log
 
 .NOTES
-    Author: Gemini
-    Version: 3.1
-    - Added removal for the '*crossdevice*' package to more thoroughly disable Mobile Devices functionality.
-    - Edge removal steps are not included.
-    - The removal function handles both current user packages and provisioned packages for new users.
+    Version 4.0 - Cleaned up for unattended deployment (no prompts, exit codes,
+                  logging, NonRemovable handling, 64-bit relaunch passes exit code).
 #>
 
-# ---------------------------------------------------------------------------------------------
-# 0. Ensure script is running in a 64-bit process
-# ---------------------------------------------------------------------------------------------
-if ($env:PROCESSOR_ARCHITEW6432 -eq 'AMD64') {
-    Write-Warning "Restarting script in 64-bit PowerShell process..."
-    & "$env:SystemRoot\sysnative\WindowsPowerShell\v1.0\powershell.exe" -ExecutionPolicy Bypass -File $MyInvocation.MyCommand.Path
-    Exit
+# AppX cmdlets and HKLM\SOFTWARE paths do not work correctly from 32-bit PowerShell,
+# which some deployment agents use. Relaunch in 64-bit and pass the exit code back.
+if ($env:PROCESSOR_ARCHITEW6432 -eq 'AMD64' -and -not [Environment]::Is64BitProcess) {
+    & "$env:SystemRoot\SysNative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath
+    exit $LASTEXITCODE
 }
 
-# ---------------------------------------------------------------------------------------------
-# 1. Check for Administrative Privileges
-# ---------------------------------------------------------------------------------------------
-Write-Host "Step 1: Checking for administrative privileges..." -ForegroundColor Cyan
-if (-NOT ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Error "This script must be run as an Administrator."
-    if ($Host.Name -eq "ConsoleHost") {
-        Write-Host "Press any key to exit..."
-        $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyUp") | Out-Null
-    }
-    Exit
-}
-Write-Host "Success: Running with administrative privileges in a 64-bit process." -ForegroundColor Green
+$LogDir = Join-Path $env:ProgramData 'DeepFreezeScripts\Logs'
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+Start-Transcript -Path (Join-Path $LogDir 'DisableWindowsApps.log') -Append | Out-Null
 
-# ---------------------------------------------------------------------------------------------
-# 2. Function to Remove AppX Packages (for current and future users)
-# ---------------------------------------------------------------------------------------------
-function Remove-AppXPackageByName {
+$script:Failures = 0
+
+function Remove-AppxEverywhere {
     param(
-        [string]$AppName,
-        [string]$PackageNameFilter,
-        [string]$ExcludeFilter = $null
+        [Parameter(Mandatory)][string]$AppName,
+        [Parameter(Mandatory)][string]$NameFilter,
+        [string[]]$Exclude = @()
     )
-    Write-Host "`nProcessing $AppName..." -ForegroundColor Cyan
-    
-    # ---- Remove the package for all current users ----
-    try {
-        $packages = Get-AppxPackage -AllUsers -Name $PackageNameFilter
-        if ($ExcludeFilter) {
-            $packages = $packages | Where-Object { $_.Name -notlike $ExcludeFilter }
+    Write-Host "`nProcessing $AppName ($NameFilter)..." -ForegroundColor Cyan
+
+    # Installed packages (all users)
+    $packages = Get-AppxPackage -AllUsers -Name $NameFilter -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notin $Exclude }
+    if (-not $packages) { Write-Host ' - Not installed for any user.' -ForegroundColor Yellow }
+    foreach ($pkg in $packages) {
+        if ($pkg.NonRemovable) {
+            Write-Host " - $($pkg.Name) is a protected system package. Skipping." -ForegroundColor Yellow
+            continue
         }
-        if ($packages) {
-            foreach ($package in $packages) {
-                Write-Host " - Found package for current users: $($package.Name). Removing..."
-                Remove-AppxPackage -Package $package.PackageFullName -AllUsers -ErrorAction Stop
-                Write-Host "   - Successfully removed $($package.Name)." -ForegroundColor Green
-            }
-        } else {
-            Write-Host " - No packages found for current users. Skipping." -ForegroundColor Yellow
+        try {
+            Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop
+            Write-Host " - Removed $($pkg.Name)." -ForegroundColor Green
         }
-    } catch {
-        Write-Error "Failed to remove a package for current users. Error: $_"
+        catch {
+            Write-Warning " - Failed to remove $($pkg.Name): $($_.Exception.Message)"
+            $script:Failures++
+        }
     }
 
-    # ---- Remove the provisioned package to prevent installation for new users ----
-    try {
-        $provisionedPackages = Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like $PackageNameFilter }
-         if ($ExcludeFilter) {
-            $provisionedPackages = $provisionedPackages | Where-Object { $_.DisplayName -notlike $ExcludeFilter }
+    # Provisioned packages (new user profiles)
+    $provisioned = Get-AppxProvisionedPackage -Online |
+        Where-Object { $_.DisplayName -like $NameFilter -and $_.DisplayName -notin $Exclude }
+    if (-not $provisioned) { Write-Host ' - Not provisioned for new users.' -ForegroundColor Yellow }
+    foreach ($pkg in $provisioned) {
+        try {
+            Remove-AppxProvisionedPackage -Online -PackageName $pkg.PackageName -ErrorAction Stop | Out-Null
+            Write-Host " - Removed provisioned package $($pkg.DisplayName)." -ForegroundColor Green
         }
-        if ($provisionedPackages) {
-            foreach ($package in $provisionedPackages) {
-                Write-Host " - Found provisioned package for new users: $($package.DisplayName). Removing..."
-                Remove-AppxProvisionedPackage -PackageName $package.PackageName -Online -ErrorAction Stop
-                Write-Host "   - Successfully removed provisioned package." -ForegroundColor Green
-            }
-        } else {
-            Write-Host " - No provisioned packages found. Skipping." -ForegroundColor Yellow
+        catch {
+            Write-Warning " - Failed to remove provisioned $($pkg.DisplayName): $($_.Exception.Message)"
+            $script:Failures++
         }
-    } catch {
-        Write-Error "Failed to remove a provisioned package. Error: $_"
     }
 }
 
-# ---------------------------------------------------------------------------------------------
-# 3. Uninstall Target Applications
-# ---------------------------------------------------------------------------------------------
-Remove-AppXPackageByName -AppName "Phone Link (and Mobile Devices)" -PackageNameFilter "*YourPhone*"
-Remove-AppXPackageByName -AppName "Cross-Device Experience" -PackageNameFilter "*crossdevice*" # <-- This is the new line you requested
-Remove-AppXPackageByName -AppName "Windows Terminal" -PackageNameFilter "*WindowsTerminal*"
-Remove-AppXPackageByName -AppName "Xbox Components" -PackageNameFilter "*Xbox*" -ExcludeFilter "Microsoft.XboxIdentityProvider"
-
-Write-Host "`nScript finished." -ForegroundColor Green
-if ($Host.Name -eq "ConsoleHost") {
-    Write-Host "Press any key to exit..."
-    $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyUp") | Out-Null
+try {
+    Remove-AppxEverywhere -AppName 'Phone Link (Mobile Devices)' -NameFilter '*YourPhone*'
+    Remove-AppxEverywhere -AppName 'Cross-Device Experience'     -NameFilter '*CrossDevice*'
+    Remove-AppxEverywhere -AppName 'Windows Terminal'            -NameFilter '*WindowsTerminal*'
+    Remove-AppxEverywhere -AppName 'Xbox components'             -NameFilter '*Xbox*' -Exclude 'Microsoft.XboxIdentityProvider'
 }
+catch {
+    Write-Warning "Unexpected error: $($_.Exception.Message)"
+    $script:Failures++
+}
+finally {
+    Write-Host "`nFinished with $script:Failures failure(s)." -ForegroundColor Cyan
+    Stop-Transcript | Out-Null
+}
+exit ([int]($script:Failures -gt 0))

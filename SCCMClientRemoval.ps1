@@ -1,98 +1,121 @@
-﻿<#
+﻿#Requires -RunAsAdministrator
+<#
 .SYNOPSIS
-    This script completely uninstalls the SCCM (Configuration Manager) client.
+    Completely uninstalls the Configuration Manager (SCCM / MECM) client.
 
 .DESCRIPTION
-    The script automates the process of running the native SCCM uninstaller,
-    then performs a cleanup of residual services, files, folders, and registry keys
-    to ensure a thorough removal. It must be run with administrative privileges.
+    1. Runs 'ccmsetup.exe /uninstall' and waits for it (and any child ccmsetup
+       processes) to finish, with a timeout.
+    2. Stops and deletes leftover client services.
+    3. Removes the client's WMI namespaces (root\ccm, root\cimv2\sms).
+    4. Removes leftover folders and files.
+    5. Removes leftover registry keys and the SMS certificates (so a future
+       reinstall gets a fresh identity instead of a duplicate GUID).
+
+    A restart is recommended afterwards.
+    Exit codes: 0 = completed, 1 = unexpected error.
+    Log: %ProgramData%\DeepFreezeScripts\Logs\SCCMClientRemoval.log
 
 .NOTES
-    Author: Kevin Phillips
-    Version: 1.0
-    Date: 2025-09-18
+    Original author: Kevin Phillips (v1.0, 2025-09-18)
+    Version 2.0 - Waits for ccmsetup properly, deletes services, removes WMI
+                  namespaces and SMS certificates, 64-bit relaunch so registry
+                  cleanup hits the real (non-WOW6432Node) keys, logging.
 #>
 
-#================================================================================
-# PRE-FLIGHT CHECKS
-#================================================================================
-
-# Check for administrative privileges
-Write-Host "Checking for administrator privileges..." -ForegroundColor Yellow
-if (-NOT ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Warning "This script must be run with Administrator privileges. Please right-click the script and select 'Run with PowerShell'."
-    Start-Sleep -Seconds 10
-    Exit
+# From 32-bit PowerShell, HKLM:\SOFTWARE\Microsoft\CCM would redirect to WOW6432Node
+# and the real keys would never be removed. Relaunch in 64-bit.
+if ($env:PROCESSOR_ARCHITEW6432 -eq 'AMD64' -and -not [Environment]::Is64BitProcess) {
+    & "$env:SystemRoot\SysNative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath
+    exit $LASTEXITCODE
 }
-Write-Host "Administrator privileges confirmed." -ForegroundColor Green
 
-#================================================================================
-# MAIN SCRIPT BODY
-#================================================================================
+$LogDir = Join-Path $env:ProgramData 'DeepFreezeScripts\Logs'
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+Start-Transcript -Path (Join-Path $LogDir 'SCCMClientRemoval.log') -Append | Out-Null
 
+$UninstallTimeoutMinutes = 15
+
+$Services = 'CcmExec', 'ccmsetup', 'smstsmgr', 'CmRcService'
+$Folders  = "$env:windir\CCM", "$env:windir\ccmsetup", "$env:windir\ccmcache"
+$Files    = "$env:windir\SMSCFG.ini", "$env:windir\SMS*.mif"
+$RegKeys  = 'HKLM:\SOFTWARE\Microsoft\CCM',
+            'HKLM:\SOFTWARE\Microsoft\CCMSetup',
+            'HKLM:\SOFTWARE\Microsoft\SMS'
+
+$exitCode = 0
 try {
-    # Step 1: Run the official SCCM client uninstaller
-    $CcmSetupPath = Join-Path -Path $env:windir -ChildPath "ccmsetup\ccmsetup.exe"
+    # 1. Official uninstaller --------------------------------------------------------
+    $ccmSetup = Join-Path $env:windir 'ccmsetup\ccmsetup.exe'
+    if (Test-Path $ccmSetup) {
+        Write-Host 'Running ccmsetup.exe /uninstall...' -ForegroundColor Cyan
+        $p = Start-Process -FilePath $ccmSetup -ArgumentList '/uninstall' -Wait -PassThru
+        Write-Host "ccmsetup exited with code $($p.ExitCode)."
 
-    if (Test-Path $CcmSetupPath) {
-        Write-Host "Starting SCCM client uninstallation process..." -ForegroundColor Yellow
-        Start-Process -FilePath $CcmSetupPath -ArgumentList "/uninstall" -Wait -Verbose
-        Write-Host "SCCM uninstaller has finished." -ForegroundColor Green
-    } else {
-        Write-Host "ccmsetup.exe not found. Proceeding with manual cleanup..." -ForegroundColor Yellow
+        # ccmsetup can hand off to a child process; wait for all of them to finish.
+        $deadline = (Get-Date).AddMinutes($UninstallTimeoutMinutes)
+        while ((Get-Process -Name 'ccmsetup' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 5
+        }
+        if (Get-Process -Name 'ccmsetup' -ErrorAction SilentlyContinue) {
+            Write-Warning "ccmsetup still running after $UninstallTimeoutMinutes minutes; continuing with cleanup."
+        }
+    }
+    else {
+        Write-Host 'ccmsetup.exe not found; doing manual cleanup only.' -ForegroundColor Yellow
     }
 
-    # Step 2: Stop related services (if they still exist)
-    Write-Host "Stopping any remaining SCCM services..." -ForegroundColor Yellow
-    $Services = @("CcmExec", "ccmsetup")
-    foreach ($Service in $Services) {
-        if (Get-Service -Name $Service -ErrorAction SilentlyContinue) {
-            Stop-Service -Name $Service -Force -ErrorAction SilentlyContinue
-            Write-Host "Service '$Service' has been stopped." -ForegroundColor Green
+    # 2. Services --------------------------------------------------------------------
+    Write-Host "`nRemoving leftover services..." -ForegroundColor Cyan
+    foreach ($name in $Services) {
+        if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
+            Stop-Service -Name $name -Force -ErrorAction SilentlyContinue
+            & sc.exe delete $name | Out-Null
+            Write-Host " - Stopped and deleted service $name"
+        }
+    }
+    Get-Process -Name 'CcmExec', 'CmRcService' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+    # 3. WMI namespaces --------------------------------------------------------------
+    Write-Host "`nRemoving WMI namespaces..." -ForegroundColor Cyan
+    foreach ($ns in @(@{ Parent = 'root'; Name = 'ccm' }, @{ Parent = 'root\cimv2'; Name = 'sms' })) {
+        $inst = Get-CimInstance -Namespace $ns.Parent -ClassName '__Namespace' -Filter "Name='$($ns.Name)'" -ErrorAction SilentlyContinue
+        if ($inst) {
+            $inst | Remove-CimInstance -ErrorAction SilentlyContinue
+            Write-Host " - Removed $($ns.Parent)\$($ns.Name)"
         }
     }
 
-    # Step 3: Remove residual files and folders
-    Write-Host "Deleting residual SCCM folders and files..." -ForegroundColor Yellow
-    $FoldersToRemove = @(
-        "$env:windir\CCM",
-        "$env:windir\ccmsetup",
-        "$env:windir\CCMCache"
-    )
-    $FileToRemove = "$env:windir\smscfg.ini"
-
-    foreach ($Folder in $FoldersToRemove) {
-        if (Test-Path $Folder) {
-            Remove-Item -Path $Folder -Recurse -Force -ErrorAction SilentlyContinue
-            Write-Host "Removed folder: $Folder" -ForegroundColor Green
+    # 4. Folders and files -----------------------------------------------------------
+    Write-Host "`nRemoving leftover folders and files..." -ForegroundColor Cyan
+    foreach ($path in $Folders + $Files) {
+        Get-Item -Path $path -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $_.FullName) { Write-Warning " - Could not fully remove $($_.FullName)" }
+            else { Write-Host " - Removed $($_.FullName)" }
         }
     }
 
-    if (Test-Path $FileToRemove) {
-        Remove-Item -Path $FileToRemove -Force -ErrorAction SilentlyContinue
-        Write-Host "Removed file: $FileToRemove" -ForegroundColor Green
-    }
-
-    # Step 4: Remove residual registry keys
-    Write-Host "Deleting residual SCCM registry keys..." -ForegroundColor Yellow
-    $RegistryKeys = @(
-        "HKLM:\SOFTWARE\Microsoft\CCM",
-        "HKLM:\SOFTWARE\Microsoft\CCMSetup",
-        "HKLM:\SOFTWARE\Microsoft\SMS"
-    )
-
-    foreach ($Key in $RegistryKeys) {
-        if (Test-Path $Key) {
-            Remove-Item -Path $Key -Recurse -Force -ErrorAction SilentlyContinue
-            Write-Host "Removed registry key: $Key" -ForegroundColor Green
+    # 5. Registry and certificates ---------------------------------------------------
+    Write-Host "`nRemoving leftover registry keys and certificates..." -ForegroundColor Cyan
+    foreach ($key in $RegKeys) {
+        if (Test-Path $key) {
+            Remove-Item -Path $key -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host " - Removed $key"
         }
     }
+    if (Test-Path 'Cert:\LocalMachine\SMS') {
+        Get-ChildItem 'Cert:\LocalMachine\SMS' | Remove-Item -Force -ErrorAction SilentlyContinue
+        Write-Host ' - Removed SMS certificates'
+    }
 
-    Write-Host "`nSCCM client uninstallation and cleanup complete." -ForegroundColor Cyan
-    Write-Host "A computer restart is recommended to finalize the process." -ForegroundColor Cyan
-
+    Write-Host "`nSCCM client removal complete. A restart is recommended." -ForegroundColor Green
 }
 catch {
-    Write-Error "An unexpected error occurred: $_"
-    Start-Sleep -Seconds 10
+    Write-Warning "Unexpected error: $($_.Exception.Message)"
+    $exitCode = 1
 }
+finally {
+    Stop-Transcript | Out-Null
+}
+exit $exitCode
