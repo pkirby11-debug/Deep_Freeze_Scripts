@@ -1,0 +1,31 @@
+# Deep Freeze Scripts
+
+PowerShell scripts for preparing Deep Freeze machines. Run them while the machine is **thawed** so that changes survive a reboot.
+
+| Script | What it does |
+|---|---|
+| `Admin.ps1` | Adds the local `PA` account to Administrators |
+| `PARemoteUse.ps1` | Enables RDP for `PA`, disables NLA, allows blank-password logons (**see the security warning in the script**) |
+| `DisableWindowsApps.ps1` | Removes Phone Link, Cross-Device, Xbox and Windows Terminal (current and new users) |
+| `MSAppRemoval.ps1` | Removes new Teams, Teams (personal), new Outlook, the M365 hub and Copilot (current and new users) |
+| `OneDriveRemoval.ps1` | Removes OneDrive and blocks it from reinstalling for new profiles |
+| `SCCMClientRemoval.ps1` | Fully removes the Configuration Manager client |
+| `HighPerformancePower.ps1` | High Performance plan, monitor off after 10 min, never sleep |
+| `Set-CentralTime.ps1` | Sets Central Time, syncs the clock and installs a daily sync task |
+| `InstallKey.ps1` | Installs the Windows product key and activates (replaces `InstallKey.bat`) |
+
+## Conventions shared by every script
+
+- **Must run elevated** (`#Requires -RunAsAdministrator`). Running as SYSTEM from a deployment tool is fine.
+- **No prompts.** Nothing waits for a key press, so the scripts can run unattended.
+- **Exit codes.** `0` = success, non-zero = failure (`InstallKey.ps1` returns `2` when the key was installed but activation failed). Deployment consoles can report these.
+- **Logs** go to `%ProgramData%\DeepFreezeScripts\Logs\<ScriptName>.log`. New runs are appended to the same log.
+- **64-bit.** Scripts that touch AppX packages or `HKLM\SOFTWARE` relaunch themselves in 64-bit PowerShell if a 32-bit agent starts them.
+
+## Running manually
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\OneDriveRemoval.ps1
+```
+
+`Admin.ps1` and `PARemoteUse.ps1` take `-UserName`. `InstallKey.ps1` takes `-ProductKey`.

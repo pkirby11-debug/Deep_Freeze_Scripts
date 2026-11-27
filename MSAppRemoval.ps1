@@ -1,81 +1,81 @@
 ﻿#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Removes only the modern Microsoft apps: new Teams, new Outlook, the M365 hub, 
-    and Copilot in Windows.
+    Removes the modern Microsoft apps: new Teams, Teams (personal), new Outlook,
+    the Microsoft 365 hub, and Copilot.
+
 .DESCRIPTION
-    This script specifically targets and uninstalls several modern Windows apps
-    related to the Microsoft 365 ecosystem. It does NOT uninstall the core 
-    Microsoft 365 Apps suite (Word, Excel, classic Outlook, etc.).
+    Removes each app for all current users AND removes the provisioned package so it
+    is not installed for new user profiles (the previous version only did current users).
+    Does NOT touch the Microsoft 365 Apps suite (Word, Excel, classic Outlook, etc.).
+
+    Exit codes: 0 = success, 1 = one or more removals failed.
+    Log: %ProgramData%\DeepFreezeScripts\Logs\MSAppRemoval.log
+
 .NOTES
-    Author: Kevin Phillips
-    Version: 6.0 - Modern Apps Only Edition
+    Original author: Kevin Phillips
+    Version 7.0 - Added provisioned-package removal, current Copilot package name,
+                  Teams (personal), logging, exit codes, 64-bit relaunch.
 #>
 
-# --- Main Script ---
-
-# 1. Check for administrative privileges
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Warning "This script must be run as an Administrator. Please re-launch with 'Run as Administrator'."
-    Start-Sleep -Seconds 5
-    Exit
+if ($env:PROCESSOR_ARCHITEW6432 -eq 'AMD64' -and -not [Environment]::Is64BitProcess) {
+    & "$env:SystemRoot\SysNative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath
+    exit $LASTEXITCODE
 }
 
-Write-Host "Starting removal of modern Microsoft apps..." -ForegroundColor Cyan
-Write-Host "This will NOT remove the main Office 365 suite (Word, Excel, etc.)."
+$LogDir = Join-Path $env:ProgramData 'DeepFreezeScripts\Logs'
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+Start-Transcript -Path (Join-Path $LogDir 'MSAppRemoval.log') -Append | Out-Null
 
-# 2. Remove Modern Windows Apps
-Write-Host "Searching for and removing apps (Teams, Outlook, Hub, Copilot)..." -ForegroundColor Green
+# Display name -> package name pattern
+$Targets = [ordered]@{
+    'New Teams'            = 'MSTeams'
+    'Teams (personal)'     = 'MicrosoftTeams'
+    'New Outlook'          = 'Microsoft.OutlookForWindows'
+    'Microsoft 365 hub'    = 'Microsoft.MicrosoftOfficeHub'
+    'Copilot'              = 'Microsoft.Copilot'
+    'Copilot (legacy)'     = 'Microsoft.Windows.Copilot'
+}
 
-# Remove New Microsoft Teams
+$failures = 0
 try {
-    if ($pkg = Get-AppxPackage -AllUsers *MSTeams*) {
-        Write-Host "  - Removing new Teams app..." -ForegroundColor Yellow
-        $pkg | Remove-AppxPackage -AllUsers -ErrorAction Stop
-    } else {
-        Write-Host "  - New Teams app not found."
+    Write-Host 'Removing modern Microsoft apps (Office suite is NOT affected)...' -ForegroundColor Cyan
+    $provisioned = Get-AppxProvisionedPackage -Online
+
+    foreach ($app in $Targets.GetEnumerator()) {
+        Write-Host "`n$($app.Key) [$($app.Value)]" -ForegroundColor Cyan
+
+        $installed = Get-AppxPackage -AllUsers -Name $app.Value -ErrorAction SilentlyContinue
+        if (-not $installed) { Write-Host ' - Not installed.' }
+        foreach ($pkg in $installed) {
+            try {
+                Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop
+                Write-Host " - Removed $($pkg.PackageFullName)" -ForegroundColor Green
+            }
+            catch {
+                Write-Warning " - Could not remove $($pkg.PackageFullName): $($_.Exception.Message)"
+                $failures++
+            }
+        }
+
+        foreach ($pkg in ($provisioned | Where-Object DisplayName -eq $app.Value)) {
+            try {
+                Remove-AppxProvisionedPackage -Online -PackageName $pkg.PackageName -ErrorAction Stop | Out-Null
+                Write-Host " - Removed provisioned package (new users)" -ForegroundColor Green
+            }
+            catch {
+                Write-Warning " - Could not remove provisioned package: $($_.Exception.Message)"
+                $failures++
+            }
+        }
     }
-} catch {
-    Write-Warning "Could not remove the new Teams app."
 }
-
-# Remove New Outlook for Windows
-try {
-    if ($pkg = Get-AppxPackage -AllUsers *Microsoft.OutlookForWindows*) {
-        Write-Host "  - Removing new Outlook app..." -ForegroundColor Yellow
-        $pkg | Remove-AppxPackage -AllUsers -ErrorAction Stop
-    } else {
-        Write-Host "  - New Outlook app not found."
-    }
-} catch {
-    Write-Warning "Could not remove the new Outlook app."
+catch {
+    Write-Warning "Unexpected error: $($_.Exception.Message)"
+    $failures++
 }
-
-# Remove the Microsoft 365 / Office Hub App
-try {
-    if ($pkg = Get-AppxPackage -AllUsers *Microsoft.MicrosoftOfficeHub*) {
-        Write-Host "  - Removing Microsoft 365 hub app..." -ForegroundColor Yellow
-        $pkg | Remove-AppxPackage -AllUsers -ErrorAction Stop
-    } else {
-        Write-Host "  - Microsoft 365 hub app not found."
-    }
-} catch {
-    Write-Warning "Could not remove the Microsoft 365 hub app."
+finally {
+    Write-Host "`nFinished with $failures failure(s)." -ForegroundColor Cyan
+    Stop-Transcript | Out-Null
 }
-
-# Remove the Copilot in Windows App
-try {
-    if ($pkg = Get-AppxPackage -AllUsers *Microsoft.Windows.Copilot*) {
-        Write-Host "  - Removing Copilot in Windows app..." -ForegroundColor Yellow
-        $pkg | Remove-AppxPackage -AllUsers -ErrorAction Stop
-    } else {
-        Write-Host "  - Copilot in Windows app not found."
-    }
-} catch {
-    Write-Warning "Could not remove the Copilot in Windows app."
-}
-
-
-Write-Host "-----------------------------------------------------------------" -ForegroundColor Green
-Write-Host "Success: The removal of the targeted modern apps is complete."
-Write-Host "-----------------------------------------------------------------"
+exit ([int]($failures -gt 0))
