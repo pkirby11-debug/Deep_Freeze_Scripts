@@ -38,7 +38,10 @@
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\RemoteAccessHardening.ps1
 #>
-[CmdletBinding()]
+# No [CmdletBinding()] on purpose: deployment consoles sometimes pass extra text as
+# script arguments (for example the whole 'powershell.exe ... -File' command line).
+# A plain param block puts anything it doesn't recognise in $args, which is logged and
+# ignored, instead of failing with "A positional parameter cannot be found".
 param(
     [switch]$SkipModernStandby
 )
@@ -54,6 +57,11 @@ if ($env:PROCESSOR_ARCHITEW6432 -eq 'AMD64' -and -not [Environment]::Is64BitProc
 $LogDir = Join-Path $env:ProgramData 'DeepFreezeScripts\Logs'
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 Start-Transcript -Path (Join-Path $LogDir 'RemoteAccessHardening.log') -Append | Out-Null
+
+if ($args.Count -gt 0) {
+    Write-Warning "Ignoring unexpected arguments: $($args -join ' ')"
+    Write-Warning 'Leave the deployment tool''s parameters/arguments box empty (or use only -SkipModernStandby).'
+}
 
 $TsPolicy  = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
 $PowerKey  = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power'
