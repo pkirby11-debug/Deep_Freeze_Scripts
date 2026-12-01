@@ -10,6 +10,7 @@ PowerShell scripts for preparing Deep Freeze machines. Run them while the machin
 | `MSAppRemoval.ps1` | Removes new Teams, Teams (personal), new Outlook, the M365 hub and Copilot (current and new users) |
 | `OneDriveRemoval.ps1` | Removes OneDrive and blocks it from reinstalling for new profiles |
 | `SCCMClientRemoval.ps1` | Fully removes the Configuration Manager client |
+| `RemoteAccessHardening.ps1` | Fixes remote sessions that connect then drop instantly (off-site machines): WDDM off for RDP, RDP TCP-only + keep-alives, stay awake on AC, Modern Standby off. Reboot afterwards. Exit `3` = applied but machine is frozen |
 | `HighPerformancePower.ps1` | High Performance plan, monitor off after 10 min, never sleep |
 | `Set-CentralTime.ps1` | Sets Central Time, syncs the clock and installs a daily sync task |
 | `InstallKey.ps1` | Installs the Windows product key and activates (replaces `InstallKey.bat`) |
@@ -28,4 +29,4 @@ PowerShell scripts for preparing Deep Freeze machines. Run them while the machin
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\OneDriveRemoval.ps1
 ```
 
-`Admin.ps1` and `PARemoteUse.ps1` take `-UserName`. `InstallKey.ps1` takes `-ProductKey`.
+`Admin.ps1` and `PARemoteUse.ps1` take `-UserName`. `InstallKey.ps1` takes `-ProductKey`. `RemoteAccessHardening.ps1` takes `-SkipModernStandby`.
