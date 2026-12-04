@@ -14,6 +14,7 @@ PowerShell scripts for preparing Deep Freeze machines. Run them while the machin
 | `HighPerformancePower.ps1` | High Performance plan, monitor off after 10 min, never sleep |
 | `Set-CentralTime.ps1` | Sets Central Time, syncs the clock and installs a daily sync task |
 | `InstallKey.ps1` | Installs the Windows product key and activates (replaces `InstallKey.bat`) |
+| `ChromeDefaultBrowser.ps1` | Makes Chrome the default browser for every user (applied at each sign-in) and removes Chrome's first-run, sign-in and "make default" prompts. Users sign out/in to pick it up. Exit `3` = applied but machine is frozen |
 
 ## Conventions shared by every script
 
