@@ -13,9 +13,13 @@
          - Writes a default-app-associations XML (http, https, .htm, .html, etc.
            -> Chrome) to %ProgramData%\DeepFreezeScripts.
          - Sets the "Set a default associations configuration file" policy to it.
-           Windows applies it at EVERY sign-in, for every user, so Chrome stays the
-           default even if a user changes it.
-         - Also imports it with DISM so brand-new profiles get it immediately.
+           On DOMAIN-JOINED PCs Windows applies it at every sign-in, for every user.
+           Windows IGNORES this policy on standalone (workgroup) PCs; on Entra-joined
+           PCs it must come from Intune instead.
+         - Also imports it with DISM. This works on any PC, but only for profiles
+           created AFTER the script runs. Existing users keep their current default:
+           on a workgroup PC, set it once by hand (Settings > Apps > Default apps)
+           while thawed.
 
       2. Chrome first run and sign-in
          - Chrome policies (HKLM\SOFTWARE\Policies\Google\Chrome): sign-in off,
@@ -31,6 +35,7 @@
          - Stops Edge asking to be made the default browser.
 
     Users must sign out and back in (or reboot) for the default browser to switch.
+    The Chrome first-run / sign-in settings (step 2) work on every PC.
 
     Run while the machine is THAWED. A frozen machine undoes every change at reboot.
     If Deep Freeze's DFC.exe is found, the script checks this and warns.
