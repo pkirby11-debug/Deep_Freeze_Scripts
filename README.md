@@ -16,6 +16,7 @@ PowerShell scripts for preparing Deep Freeze machines. Run them while the machin
 | `InstallKey.ps1` | Installs the Windows product key and activates (replaces `InstallKey.bat`) |
 | `ChromeDefaultBrowser.ps1` | Removes Chrome's first-run, sign-in and "make default" prompts, and makes Chrome the default browser. **Default browser: domain-joined PCs get it at every sign-in; on standalone PCs only profiles created afterwards get it.** Exit `3` = applied but machine is frozen |
 | `EdgeFirstRunRemoval.ps1` | Removes Edge's first-run screens, sign-in/sync prompts, import prompts, "Restore pages?" after reboots, default-browser nag, promos, sidebar and news feed (all users, works on standalone PCs). Exit `3` = applied but machine is frozen |
+| `RealtekDefaultAudio.ps1` | For "no sound" tickets: checks the audio services and the Realtek driver, makes the Realtek output (Speakers, not Digital Output) the default playback device, unmutes it and sets volume to at least 50%. **Started over RDP, it reruns itself as SYSTEM so it can see the real hardware.** `-PlayTestSound` confirms the signal reaches the device. Exit `4` = nothing plugged into the jack, `3` = machine is frozen |
 
 ## Conventions shared by every script
 
@@ -31,4 +32,4 @@ PowerShell scripts for preparing Deep Freeze machines. Run them while the machin
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\OneDriveRemoval.ps1
 ```
 
-`Admin.ps1` and `PARemoteUse.ps1` take `-UserName`. `InstallKey.ps1` takes `-ProductKey`. `RemoteAccessHardening.ps1` takes `-SkipModernStandby`.
+`Admin.ps1` and `PARemoteUse.ps1` take `-UserName`. `InstallKey.ps1` takes `-ProductKey`. `RemoteAccessHardening.ps1` takes `-SkipModernStandby`. `RealtekDefaultAudio.ps1` takes `-EndpointName`, `-MinimumVolume` and `-PlayTestSound`.
