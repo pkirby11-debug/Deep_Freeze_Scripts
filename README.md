@@ -17,6 +17,7 @@ PowerShell scripts for preparing Deep Freeze machines. Run them while the machin
 | `ChromeDefaultBrowser.ps1` | Removes Chrome's first-run, sign-in and "make default" prompts, and makes Chrome the default browser. **Default browser: domain-joined PCs get it at every sign-in; on standalone PCs only profiles created afterwards get it.** Exit `3` = applied but machine is frozen |
 | `EdgeFirstRunRemoval.ps1` | Removes Edge's first-run screens, sign-in/sync prompts, import prompts, "Restore pages?" after reboots, default-browser nag, promos, sidebar and news feed (all users, works on standalone PCs). Exit `3` = applied but machine is frozen |
 | `RealtekDefaultAudio.ps1` | For "no sound" tickets: checks the audio services and the Realtek driver, makes the Realtek output (Speakers, not Digital Output) the default playback device, unmutes it and sets volume to at least 50%. **Started over RDP, it reruns itself as SYSTEM so it can see the real hardware.** `-PlayTestSound` confirms the signal reaches the device. Exit `4` = nothing plugged into the jack, `3` = machine is frozen |
+| `ResetRDP.ps1` | Logs off every RDP session (active and disconnected, never the console) and restarts Remote Desktop Services, then checks RDP is listening again. **Started over RDP, it reruns itself as SYSTEM and your session drops; reconnect after ~30 s.** No registry changes, so it works frozen or thawed |
 
 ## Conventions shared by every script
 
