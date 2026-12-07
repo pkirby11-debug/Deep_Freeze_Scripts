@@ -92,7 +92,9 @@ try {
 
     function Add-Timeline([string]$Category, $Events, [scriptblock]$Describe) {
         foreach ($e in $Events) {
-            $text = if ($Describe) { & $Describe $e } else { Short $e.Message }
+            $text = $null
+            try { $text = if ($Describe) { & $Describe $e } else { Short $e.Message } }
+            catch { $text = "(could not read event $($e.Id): $($_.Exception.Message)) $(Short $e.Message 120)" }
             if (-not $text) { $text = "(event $($e.Id) from $($e.ProviderName), no message text)" }
             $Timeline.Add([pscustomobject]@{ Time = $e.TimeCreated; Category = $Category; Id = $e.Id; Text = $text })
         }
@@ -181,7 +183,16 @@ try {
         param($e)
         $p = $e.Properties
         # 0 app, 3 faulting module, 6 exception code
-        "$($p[0].Value) crashed in $($p[3].Value) (exception 0x$('{0:x}' -f [int64]$p[6].Value))"
+        $code = $p[6].Value
+        $code = if ($code -is [string]) { $code.Trim() -replace '^0x', '' } else { '{0:x8}' -f [int64]$code }
+        $hint = switch ($code.ToLower()) {
+            'c0000374' { ' = heap corruption' }
+            'c0000005' { ' = access violation' }
+            'c0000409' { ' = stack buffer overrun / fail-fast' }
+            'e0434352' { ' = .NET exception' }
+            default    { '' }
+        }
+        "$($p[0].Value) crashed in $($p[3].Value) (exception 0x$code$hint)"
     }
 
     # --- Application hangs ---------------------------------------------------------------
