@@ -81,6 +81,8 @@ try {
             if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*' -and
                 $_.Exception.Message -notlike '*No events were found*' -and
                 $_.Exception.Message -notlike '*not an event log*' -and
+                $_.Exception.Message -notlike '*not an event provider*' -and
+                $_.Exception.Message -notlike '*do not write events*' -and
                 $_.Exception.Message -notlike '*no event log*') {
                 Write-Warning "Event query failed ($($Filter['LogName']) $($Filter['ProviderName'])): $($_.Exception.Message)"
             }
@@ -173,6 +175,15 @@ try {
         if ($e.Id -eq 10000) { "Connected to network '$name'" } else { "DISCONNECTED from network '$name'" }
     }
 
+    # --- Crashes (which program and module; covers svchost-hosted services too) -----------
+    $crashes = Find-Events @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000 }
+    Add-Timeline 'CRASH' $crashes {
+        param($e)
+        $p = $e.Properties
+        # 0 app, 3 faulting module, 6 exception code
+        "$($p[0].Value) crashed in $($p[3].Value) (exception 0x$('{0:x}' -f [int64]$p[6].Value))"
+    }
+
     # --- Application hangs ---------------------------------------------------------------
     $hangs = Find-Events @{ LogName = 'Application'; ProviderName = 'Application Hang'; Id = 1002 }
     Add-Timeline 'APP HANG' $hangs { param($e) "Not responding: $($e.Properties[0].Value)" }
@@ -225,6 +236,23 @@ try {
     # Findings
     # ======================================================================================
     $unexpected = $kp41.Count + $ev6008.Count
+
+    # A restart was ordered but Windows didn't start again within 15 minutes: hung while
+    # shutting down (or it came back FROZEN and the evidence was wiped later).
+    $bootTimes = @($boots | ForEach-Object TimeCreated)
+    foreach ($r in $initiated) {
+        $next = $bootTimes | Where-Object { $_ -gt $r.TimeCreated } | Sort-Object | Select-Object -First 1
+        $gap  = if ($next) { $next - $r.TimeCreated } else { (Get-Date) - $r.TimeCreated }
+        if ($gap.TotalMinutes -gt 15 -and $r.TimeCreated -lt $os.LastBootUpTime) {
+            $who = Split-Path -Leaf ([string]$r.Properties[0].Value)
+            $Findings.Add(("Restart ordered by {0} at {1:yyyy-MM-dd HH:mm} but Windows did not start again until {2}. The machine hung while shutting down, or came back FROZEN and lost the logs. Look at what was logged just after {1:HH:mm}." -f
+                $who, $r.TimeCreated, $(if ($next) { '{0:yyyy-MM-dd HH:mm} ({1:N0} h later)' -f $next, $gap.TotalHours } else { 'now' })))
+        }
+    }
+
+    # Service events that are normal on every boot / shutdown; left in the timeline, not counted.
+    $svcNoise = 'system shutdown is in progress|Platform License Manager|Downloaded Maps Manager'
+    $svcReal  = @($svcFail | Where-Object { $_.Message -notmatch $svcNoise })
     if ($dfState -eq 'FROZEN') {
         $Findings.Add("Machine is FROZEN: the event logs only go back to the last restart ($($os.LastBootUpTime)). Thaw it and run again after the next hang.")
     }
@@ -250,11 +278,14 @@ try {
     if ($hdd.Count -gt 0) { $Findings.Add("Spinning hard drive ($($hdd.FriendlyName -join ', ')). Updates on an HDD can make the machine unresponsive for long stretches.") }
     $unhealthy = @($disks | Where-Object { $_.HealthStatus -and $_.HealthStatus -ne 'Healthy' })
     if ($unhealthy.Count -gt 0) { $Findings.Add("Disk health is NOT Healthy: $(($unhealthy | ForEach-Object { "$($_.FriendlyName)=$($_.HealthStatus)" }) -join ', ').") }
-    $dfSvcFail = @($svcFail | Where-Object { $_.Message -match 'Faronics|Deep ?Freeze|DFServ' })
-    if ($dfSvcFail.Count -gt 0) { $Findings.Add("$($dfSvcFail.Count) Deep Freeze / Faronics service failure(s). The console can't reach the machine while its agent is down.") }
+    $dfSvcFail = @($svcReal | Where-Object { $_.Message -match 'Faronics|Deep ?Freeze|DFServ|FWUSvc|FWASvc|FAVE|USEngine' })
+    if ($dfSvcFail.Count -gt 0) { $Findings.Add("$($dfSvcFail.Count) Deep Freeze / Faronics service failure(s) or timeout(s). A hung or crashed Faronics service can block maintenance, updates and the console.") }
     $stopped = @($dfServices | Where-Object { $_.Status -ne 'Running' -and $_.StartType -ne 'Disabled' })
     if ($stopped.Count -gt 0) { $Findings.Add("Faronics service(s) not running right now: $($stopped.Name -join ', ').") }
-    elseif ($svcFail.Count -gt 0) { $Findings.Add("$($svcFail.Count) service crash / start failure(s). See SERVICE in the timeline.") }
+    $otherSvc = @($svcReal | Where-Object { $dfSvcFail -notcontains $_ })
+    if ($otherSvc.Count -gt 0) { $Findings.Add("$($otherSvc.Count) other service crash / start failure(s) (routine boot noise not counted). See SERVICE in the timeline.") }
+    $crashGroups = $crashes | Group-Object { $_.Properties[0].Value } | Sort-Object Count -Descending
+    if ($crashes.Count -gt 0) { $Findings.Add("$($crashes.Count) program crash(es): $(($crashGroups | Select-Object -First 4 | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', ').") }
     if (($sleep | Where-Object Id -in 42, 506).Count -gt 0) { $Findings.Add("The machine went to sleep / Modern Standby. It is unreachable while asleep (RemoteAccessHardening.ps1 turns this off; run it THAWED).") }
     $disc = @($net | Where-Object Id -eq 10001)
     if ($disc.Count -gt 2) { $Findings.Add("Network dropped $($disc.Count) times. Check the adapter's power saving, the cable / Wi-Fi, or the switch port.") }
@@ -274,7 +305,7 @@ try {
     Add-Line '--- MACHINE ---'
     Add-Line "Model:        $($cs.Manufacturer) $($cs.Model)  (BIOS $($bios.SMBIOSBIOSVersion))"
     Add-Line "Windows:      $($os.Caption) $($os.Version) build $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion)"
-    Add-Line "Last boot:    $($os.LastBootUpTime)  (up $([int]$uptime.TotalHours) h $($uptime.Minutes) m)"
+    Add-Line "Last boot:    $($os.LastBootUpTime)  (up $([math]::Floor($uptime.TotalHours)) h $($uptime.Minutes) m)"
     Add-Line "CPU:          $($cpu[0].Name.Trim())  load now $cpuLoad%"
     Add-Line "RAM:          $ramGB GB total, $freeRamGB GB free"
     Add-Line "System drive: $env:SystemDrive $freeGB GB free of $sizeGB GB"
