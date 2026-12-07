@@ -18,6 +18,7 @@ PowerShell scripts for preparing Deep Freeze machines. Run them while the machin
 | `EdgeFirstRunRemoval.ps1` | Removes Edge's first-run screens, sign-in/sync prompts, import prompts, "Restore pages?" after reboots, default-browser nag, promos, sidebar and news feed (all users, works on standalone PCs). Exit `3` = applied but machine is frozen |
 | `RealtekDefaultAudio.ps1` | For "no sound" tickets: checks the audio services and the Realtek driver, makes the Realtek output (Speakers, not Digital Output) the default playback device, unmutes it and sets volume to at least 50%. **Started over RDP, it reruns itself as SYSTEM so it can see the real hardware.** `-PlayTestSound` confirms the signal reaches the device. Exit `4` = nothing plugged into the jack, `3` = machine is frozen |
 | `ResetRDP.ps1` | Logs off every RDP session (active and disconnected, never the console) and restarts Remote Desktop Services, then checks RDP is listening again. **Started over RDP, it reruns itself as SYSTEM and your session drops; reconnect after ~30 s.** No registry changes, so it works frozen or thawed |
+| `HangDiagnostics.ps1` | **Read-only.** For machines that freeze, drop off the console or restart by themselves: a report of who/what restarted the machine (Windows Update, Deep Freeze, a person), unexpected restarts, blue screens, boot times, update installs/failures, disk/hardware/memory errors, service failures, sleep and network drops, plus current RAM, disk, free space and Deep Freeze state, with a Findings list at the top. **Frozen machines lose their event logs at restart: run it thawed.** Takes `-Days` (default 7) |
 
 ## Conventions shared by every script
 
@@ -33,4 +34,4 @@ PowerShell scripts for preparing Deep Freeze machines. Run them while the machin
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\OneDriveRemoval.ps1
 ```
 
-`Admin.ps1` and `PARemoteUse.ps1` take `-UserName`. `InstallKey.ps1` takes `-ProductKey`. `RemoteAccessHardening.ps1` takes `-SkipModernStandby`. `RealtekDefaultAudio.ps1` takes `-EndpointName`, `-MinimumVolume` and `-PlayTestSound`.
+`Admin.ps1` and `PARemoteUse.ps1` take `-UserName`. `InstallKey.ps1` takes `-ProductKey`. `RemoteAccessHardening.ps1` takes `-SkipModernStandby`. `RealtekDefaultAudio.ps1` takes `-EndpointName`, `-MinimumVolume` and `-PlayTestSound`. `HangDiagnostics.ps1` takes `-Days`.
