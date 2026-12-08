@@ -6,9 +6,9 @@
     machine when Deep Freeze reports it THAWED.
 
 .DESCRIPTION
-    Modern Standby keeps the PC "connected" while asleep and is a common cause of
-    machines that drop off the console, wake hot in a bag, or come back from sleep
-    with no network. This script sets
+    Modern Standby keeps the PC "connected" while asleep. On desktops it is a common
+    cause of machines that stop responding, drop off the Deep Freeze console, or come
+    back from sleep with no network (HangDiagnostics.ps1 flags it). This script sets
 
         HKLM\SYSTEM\CurrentControlSet\Control\Power  PlatformAoAcOverride = 0 (DWORD)
 
@@ -28,8 +28,9 @@
          (-Restart).
       Run it again after the restart to confirm: if the value is set, the machine has
       restarted since, and powercfg /a STILL shows S0, the firmware or Windows build
-      ignores the override (exit 1). Some newer laptops have no S3 in firmware; on
-      those, turning Modern Standby off leaves only hibernate (powercfg /a shows it).
+      ignores the override (exit 1). Some newer desktops have no S3 in firmware; on
+      those, turning Modern Standby off means the PC no longer sleeps, only hibernates
+      (powercfg /a shows it). For desktops that must stay reachable, that is fine.
 
     Exit codes: 0 = Modern Standby off, or turned off and waiting for a restart,
                     or this device doesn't use it
@@ -227,7 +228,7 @@ for ($i = 0; $i -lt $before.All.Count - 1; $i++) {
     if ($before.All[$i] -match 'Standby \(S3\)' -and $before.Available -notcontains $before.All[$i]) { $s3Reason = $before.All[$i + 1]; break }
 }
 if ($s3Reason -match 'firmware') {
-    Write-Warning 'powercfg says the firmware does not offer Standby (S3). After the restart this machine will have no sleep, only hibernate (fine for machines that should stay awake).'
+    Write-Warning 'powercfg says the firmware does not offer Standby (S3). After the restart this desktop will not sleep at all, only hibernate. That is fine for machines that must stay reachable from the console.'
 }
 
 Write-Host "`nDone. The change takes effect after a RESTART. Restart while the machine is still thawed, then run this again to confirm (powercfg /a should no longer list S0)." -ForegroundColor Yellow
